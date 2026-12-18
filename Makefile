@@ -1,21 +1,23 @@
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo "dev")
 BUILD_FLAGS := -ldflags "\
   -X github.com/manifest-network/manifest-node-exporter/cmd/manifest-node-exporter.Version=$(VERSION) \
-  -X github.com/manifest-network/manifest-node-exporter/cmd/manifest-excluded-supply-exporter.Version=$(VERSION)" \
-  -tags manifest
+  -X github.com/manifest-network/manifest-node-exporter/cmd/manifest-excluded-supply-exporter.Version=$(VERSION)"
+NODE_TAGS := manifest,manifest_node_exporter
+SUPPLY_TAGS := manifest,manifest_excluded_supply_exporter
 
 #### Build ####
 build: ## Build the binary
 	@echo "--> Building development binary (version: $(VERSION))"
-	@go build $(BUILD_FLAGS) -tags manifest_node_exporter -o bin/manifest-node-exporter ./cmd-bin/manifest-node-exporter/main.go
-	@go build $(BUILD_FLAGS) -tags manifest_excluded_supply_exporter -o bin/manifest-excluded-supply-exporter ./cmd-bin/manifest-excluded-supply-exporter/main.go
+	@go build $(BUILD_FLAGS) -tags $(NODE_TAGS) -o bin/manifest-node-exporter ./cmd-bin/manifest-node-exporter
+	@go build $(BUILD_FLAGS) -tags $(SUPPLY_TAGS) -o bin/manifest-excluded-supply-exporter ./cmd-bin/manifest-excluded-supply-exporter
 
 .PHONY: build
 
 #### Test ####
 test: ## Run tests
 	@echo "--> Running tests"
-	@go test -v -short -race ./...
+	@go test -v -race -tags $(NODE_TAGS) ./...
+	@go test -v -race -tags $(SUPPLY_TAGS) ./...
 
 .PHONY: test
 
@@ -48,37 +50,35 @@ coverage: ## Run tests with coverage
 	@echo "--> Running coverage complete"
 
 ####  Linting  ####
-golangci_lint_cmd=golangci-lint
-golangci_version=v2.1.6
+golangci_version=v2.16.0
+golangci_lint_cmd=go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(golangci_version)
 
 lint:
 	@echo "--> Running linter"
-	@go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(golangci_version)
-	@$(golangci_lint_cmd) run ./... --timeout 15m
+	@$(golangci_lint_cmd) run ./... --build-tags $(NODE_TAGS),manifest_excluded_supply_exporter --timeout 15m
 
 lint-fix:
 	@echo "--> Running linter and fixing issues"
-	@go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(golangci_version)
-	@$(golangci_lint_cmd) run ./... --fix --timeout 15m
+	@$(golangci_lint_cmd) run ./... --build-tags $(NODE_TAGS),manifest_excluded_supply_exporter --fix --timeout 15m
 
 .PHONY: lint lint-fix
 
 #### FORMAT ####
-goimports_version=v0.32.0
+goimports_version=v0.54.0
 
 format: ## Run formatter (goimports)
 	@echo "--> Running goimports"
-	@go install golang.org/x/tools/cmd/goimports@$(goimports_version)
-	@find . -name '*.go' -exec goimports -w -local github.com/manifest-network/manifest-node-exporter {} \;
+	@find . -name '*.go' ! -name '*.pb.go' -exec go run golang.org/x/tools/cmd/goimports@$(goimports_version) -w -local github.com/manifest-network/manifest-node-exporter {} +
 
 .PHONY: format
 
 #### GOVULNCHECK ####
-govulncheck_version=v1.3.0
+govulncheck_version=v1.11.0
+govulncheck_cmd=go run golang.org/x/vuln/cmd/govulncheck@$(govulncheck_version)
 
 govulncheck: ## Run govulncheck
 	@echo "--> Running govulncheck"
-	@go install golang.org/x/vuln/cmd/govulncheck@$(govulncheck_version)
-	@govulncheck ./...
+	@$(govulncheck_cmd) -tags $(NODE_TAGS) ./...
+	@$(govulncheck_cmd) -tags $(SUPPLY_TAGS) ./...
 
 .PHONY: govulncheck
