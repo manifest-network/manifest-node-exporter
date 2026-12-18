@@ -38,23 +38,21 @@ var serveCmd = &cobra.Command{
 		rootCtx, rootCancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer rootCancel()
 
-		var allCollectors []prometheus.Collector
+		monitors := autodetect.GetAllMonitors()
+		if len(monitors) == 0 {
+			return fmt.Errorf("no registered monitors found")
+		}
+
 		if config.IpBaseKey == "" {
 			slog.Warn("No ipbase API key specified. Skipping GeoIP collection.")
 		} else {
 			geoIpCollector := collectors.NewGeoIPCollector(config.IpBaseKey, config.StateFile)
-			allCollectors = append(allCollectors, geoIpCollector)
+			registerCollectors([]prometheus.Collector{geoIpCollector})
 		}
 
-		// Setup process monitors and fetch all registered collectors
-		monitorCollectors, err := setupMonitors(rootCtx)
-		if err != nil {
-			return fmt.Errorf("failed to setup monitors: %w", err)
+		for _, monitor := range monitors {
+			startMonitor(rootCtx, monitor, registerCollectors)
 		}
-		allCollectors = append(allCollectors, monitorCollectors...)
-
-		// Register all collectors with Prometheus
-		registerCollectors(allCollectors)
 
 		// Setup and start metrics server
 		metricsSrv := pkg.NewMetricsServer(config.ListenAddress)
@@ -84,46 +82,59 @@ var serveCmd = &cobra.Command{
 	},
 }
 
-// setupMonitors initializes and sets up all registered process monitors.
-// It detects the processes and collects the corresponding Prometheus collectors.
-func setupMonitors(ctx context.Context) ([]prometheus.Collector, error) {
-	var allCollectors []prometheus.Collector
-	registeredMonitors := autodetect.GetAllMonitors()
-	if len(registeredMonitors) == 0 {
-		return nil, fmt.Errorf("no registered monitors found")
-	} else {
-		slog.Info("Registered monitors", "count", len(registeredMonitors))
-		for _, monitor := range registeredMonitors {
-			slog.Debug("Monitor", "name", monitor.Name())
-		}
+// startMonitor keeps the first scrape complete when the node is already up.
+// At boot the process may be missing or have no gRPC listener yet. Retry only
+// that monitor in the background so other metrics stay available.
+func startMonitor(ctx context.Context, monitor autodetect.ProcessMonitor, register func([]prometheus.Collector)) {
+	if ctx.Err() != nil {
+		return
 	}
 
-	for _, monitor := range registeredMonitors {
-		slog.Info("Attempting to detect process", "name", monitor.Name())
-		processInfo, err := monitor.Detect()
+	const initialDelay = 15 * time.Second
+	log := slog.With("monitor", monitor.Name())
+	try := func() bool {
+		info, err := monitor.Detect()
+		if ctx.Err() != nil {
+			return false
+		}
 		if err != nil {
-			slog.Error("Failed to detect process", "name", monitor.Name(), "error", err)
-			continue
+			log.Warn("Process detection failed", "error", err)
+			return false
+		}
+		if info == nil {
+			return false
 		}
 
-		if processInfo == nil {
-			continue
+		found, err := monitor.CollectCollectors(ctx, info)
+		if ctx.Err() != nil {
+			return false
 		}
-
-		collectors, err := monitor.CollectCollectors(ctx, processInfo)
 		if err != nil {
-			slog.Error("Failed to collect collectors", "name", monitor.Name(), "error", err)
-			continue
+			log.Warn("Collector setup failed", "error", err)
+			return false
 		}
-		allCollectors = append(allCollectors, collectors...)
+		log.Info("Monitor discovered, registering collectors", "pid", info.Pid, "count", len(found))
+		register(found)
+		return true
 	}
 
-	if len(allCollectors) == 0 {
-		slog.Warn("No collectors found for any registered monitors")
+	if try() || ctx.Err() != nil {
+		return
 	}
-
-	return allCollectors, nil
-
+	log.Info("Monitor unavailable, retrying discovery in background", "first_retry_in", initialDelay.String())
+	go func() {
+		// A host may never run every supported daemon. Back off discovery on those hosts.
+		for delay := initialDelay; ; delay = min(delay*2, 5*time.Minute) {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(delay):
+				if ctx.Err() != nil || try() {
+					return
+				}
+			}
+		}
+	}()
 }
 
 // registerCollectors registers the provided Prometheus collectors with the default Prometheus registry.

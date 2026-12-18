@@ -78,7 +78,7 @@ func DetectProcessWithGrpc(processName string, defaultPort uint32) (*ProcessInfo
 		return nil, fmt.Errorf("failed to check if %s is running: %w", processName, err)
 	}
 	if !ok {
-		slog.Info("Process not found", "name", processName)
+		slog.Debug("Process not found", "name", processName)
 		return nil, nil
 	}
 

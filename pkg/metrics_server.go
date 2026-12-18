@@ -22,8 +22,7 @@ type MetricsServer struct {
 // and expose the default Prometheus registry via promhttp.Handler() on "/metrics".
 func NewMetricsServer(listenAddr string) *MetricsServer {
 	mux := http.NewServeMux()
-	// Note: Prometheus collectors should be registered *before* the server is started.
-	// This handler uses the default Prometheus registry.
+	// Each scrape uses the default registry, including collectors added after startup.
 	mux.Handle("/metrics", promhttp.Handler())
 
 	srv := &http.Server{
