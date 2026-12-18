@@ -10,7 +10,9 @@ COPY cmd ./cmd
 COPY cmd-bin ./cmd-bin
 COPY pkg ./pkg
 
+ARG VERSION=dev
 RUN CGO_ENABLED=0 go build -tags manifest,manifest_node_exporter \
+    -ldflags "-s -w -X github.com/manifest-network/manifest-node-exporter/cmd/manifest-node-exporter.Version=${VERSION}" \
     -o manifest-node-exporter ./cmd-bin/manifest-node-exporter
 
 FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0

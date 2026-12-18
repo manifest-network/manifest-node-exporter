@@ -4,6 +4,7 @@ BUILD_FLAGS := -ldflags "\
   -X github.com/manifest-network/manifest-node-exporter/cmd/manifest-excluded-supply-exporter.Version=$(VERSION)"
 NODE_TAGS := manifest,manifest_node_exporter
 SUPPLY_TAGS := manifest,manifest_excluded_supply_exporter
+ALL_TAGS := $(NODE_TAGS),$(SUPPLY_TAGS)
 
 #### Build ####
 build: ## Build the binary
@@ -22,32 +23,17 @@ test: ## Run tests
 .PHONY: test
 
 #### Coverage ####
-COV_ROOT="/tmp/manifest-node-exporter-coverage"
-COV_UNIT="${COV_ROOT}/unit"
-COV_E2E="${COV_ROOT}/e2e"
-COV_PKG="github.com/manifest-network/manifest-node-exporter/..."
+COV_ROOT ?= /tmp/manifest-node-exporter-coverage
+COV_PROFILE := $(COV_ROOT)/coverage-merged.out
 
-coverage: ## Run tests with coverage
-	@echo "--> Creating GOCOVERDIR"
-	@mkdir -p ${COV_UNIT} ${COV_E2E}
-	@echo "--> Cleaning up coverage files, if any"
-	@rm -rf ${COV_UNIT}/* ${COV_E2E}/*
-	@echo "--> Running short tests with coverage"
-	@go test -v -short -timeout 30m -race -covermode=atomic -cover -cpu=$$(nproc) -coverpkg=${COV_PKG} ./... -args -test.gocoverdir="${COV_UNIT}"
-	@echo "--> Running end-to-end tests with coverage"
-	-@go test -v -race -timeout 30m -covermode=atomic -cover -cpu=$$(nproc) -coverpkg=${COV_PKG} -args -test.gocoverdir="${COV_E2E}"
-	@echo "--> Merging coverage reports"
-	@go tool covdata merge -i=${COV_UNIT},${COV_E2E} -o ${COV_ROOT}
-	@echo "--> Converting binary coverage report to text format"
-	@go tool covdata textfmt -i=${COV_ROOT} -o ${COV_ROOT}/coverage-merged.out
-	@echo "--> Generating coverage report"
-	@go tool cover -func=${COV_ROOT}/coverage-merged.out
-	@echo "--> Generating HTML coverage report"
-	@go tool cover -html=${COV_ROOT}/coverage-merged.out -o coverage.html
+coverage: ## Run all collector tests in one coverage profile
+	@mkdir -p "$(COV_ROOT)"
+	@go test -v -race -timeout 30m -tags $(ALL_TAGS) -coverpkg=./... -coverprofile="$(COV_PROFILE)" ./...
+	@go tool cover -func="$(COV_PROFILE)"
+	@go tool cover -html="$(COV_PROFILE)" -o coverage.html
 	@echo "--> Coverage report available at coverage.html"
-	@echo "--> Cleaning up coverage files"
-	@rm -rf ${COV_UNIT}/* ${COV_E2E}/*
-	@echo "--> Running coverage complete"
+
+.PHONY: coverage
 
 ####  Linting  ####
 golangci_version=v2.16.0
@@ -55,11 +41,11 @@ golangci_lint_cmd=go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@
 
 lint:
 	@echo "--> Running linter"
-	@$(golangci_lint_cmd) run ./... --build-tags $(NODE_TAGS),manifest_excluded_supply_exporter --timeout 15m
+	@$(golangci_lint_cmd) run ./... --build-tags $(ALL_TAGS) --timeout 15m
 
 lint-fix:
 	@echo "--> Running linter and fixing issues"
-	@$(golangci_lint_cmd) run ./... --build-tags $(NODE_TAGS),manifest_excluded_supply_exporter --fix --timeout 15m
+	@$(golangci_lint_cmd) run ./... --build-tags $(ALL_TAGS) --fix --timeout 15m
 
 .PHONY: lint lint-fix
 
