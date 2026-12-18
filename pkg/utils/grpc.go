@@ -14,25 +14,18 @@ func GetNodeStatus(target string) (*tmv1beta1.GetNodeInfoResponse, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 
-	conn, err := grpc.DialContext(
-		ctx,
-		target,
-		grpc.WithTransportCredentials(insecure.NewCredentials()),
-		grpc.WithBlock(),
-	)
+	conn, err := grpc.NewClient(target, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
 		return nil, err
 	}
-	defer conn.Close()
+	defer func() {
+		if err := conn.Close(); err != nil {
+			slog.Debug("Failed to close gRPC probe", "error", err)
+		}
+	}()
 
 	client := tmv1beta1.NewServiceClient(conn)
-
-	resp, err := client.GetNodeInfo(ctx, &tmv1beta1.GetNodeInfoRequest{})
-	if err != nil {
-		return nil, err
-	}
-
-	return resp, nil
+	return client.GetNodeInfo(ctx, &tmv1beta1.GetNodeInfoRequest{}, grpc.WaitForReady(true))
 }
 
 func IsGrpcPort(target string) bool {

@@ -1,31 +1,26 @@
-# Start from the official Golang image to build our application.
-FROM golang:1.24 AS builder
+FROM golang:1.27.5-trixie@sha256:0927a69e8e51ee2a7c8a9eebd81faf0dc9b363f3192a7e84f8c9b41635565f3c AS builder
 
-# Set the current working directory inside the container.
 WORKDIR /app
 
-# Copy go.mod and go.sum to download the dependencies.
-# This is done before copying the source code to cache the dependencies layer.
-COPY go.mod ./
-COPY go.sum ./
+# Cache verified modules independently of the exporter sources.
+COPY go.mod go.sum ./
+RUN go mod download && go mod verify
 
-# Download all dependencies. Dependencies will be cached if the go.mod and go.sum files are not changed.
-RUN go mod download
+COPY cmd ./cmd
+COPY cmd-bin ./cmd-bin
+COPY pkg ./pkg
 
-# Copy the source code into the container.
-COPY . .
+ARG VERSION=dev
+RUN CGO_ENABLED=0 go build -tags manifest,manifest_node_exporter \
+    -ldflags "-s -w -X github.com/manifest-network/manifest-node-exporter/cmd/manifest-node-exporter.Version=${VERSION}" \
+    -o manifest-node-exporter ./cmd-bin/manifest-node-exporter
 
-# Build the Go app as a static binary.
-# -o specifies the output file, in this case, the executable name.
-RUN CGO_ENABLED=0 GOOS=linux go build -a -installsuffix cgo -o manifest-node-exporter .
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 
-# Start from a Debian Slim image to keep the final image size down.
-FROM debian:bookworm-slim
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates curl \
+    && rm -rf /var/lib/apt/lists/*
 
-# Install the ca-certificates package to have SSL/TLS certificates available.
-RUN apt-get update && apt-get install -y ca-certificates curl
-
-# Copy the pre-built binary file and script from the previous stage.
 COPY --from=builder /app/manifest-node-exporter /usr/local/bin/manifest-node-exporter
 
 ENTRYPOINT ["/usr/local/bin/manifest-node-exporter"]

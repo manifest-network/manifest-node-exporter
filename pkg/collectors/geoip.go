@@ -75,10 +75,6 @@ type cacheState struct {
 	NextFetch time.Time     `json:"next_fetch"`
 }
 
-func init() {
-	rand.Seed(time.Now().UnixNano())
-}
-
 const (
 	ipifyURL  = "https://api.ipify.org?format=json"
 	ipBaseUrl = "https://api.ipbase.com/v2/info?ip=%s&apikey=%s"
