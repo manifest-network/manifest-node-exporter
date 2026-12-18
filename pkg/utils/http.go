@@ -15,7 +15,7 @@ func DoJSONRequest(client *resty.Client, url string, result interface{}) error {
 	if err != nil {
 		return err
 	}
-	if resp.IsError() {
+	if resp.IsStatusFailure() {
 		return fmt.Errorf("request to %s failed: %s", url, resp.Status())
 	}
 	return nil

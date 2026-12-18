@@ -1,0 +1,27 @@
+syntax = "proto3";
+
+package manifest.exporter.ghostcloud;
+
+import "cosmos/base/query/v1beta1/pagination.proto";
+
+option go_package = "github.com/manifest-network/manifest-node-exporter/pkg/collectors/autodetect/ghostcloudd/internal/ghostcloudpb";
+
+// Regenerate from the parent directory with protoc-gen-go on PATH and the
+// cosmos-sdk and cosmos-proto source directories in COSMOS_SDK and COSMOS_PROTO.
+// protoc -I . -I "$COSMOS_SDK/proto" -I "$COSMOS_PROTO/proto" \
+//   --go_out=paths=source_relative:. \
+//   --go_opt=Mcosmos/base/query/v1beta1/pagination.proto=cosmossdk.io/api/cosmos/base/query/v1beta1 \
+//   ghostcloudpb/metas.proto
+
+// The exporter only needs pagination. Importing Ghostcloud's transaction types
+// would also link the chain's consensus and storage implementations.
+// https://github.com/liftedinit/ghostcloud/blob/v0.3.3/proto/liftedinit/ghostcloud/v1/query.proto
+message QueryMetasRequest {
+  reserved 1; // filters
+  cosmos.base.query.v1beta1.PageRequest pagination = 2;
+}
+
+message QueryMetasResponse {
+  reserved 1; // metadata
+  cosmos.base.query.v1beta1.PageResponse pagination = 2;
+}

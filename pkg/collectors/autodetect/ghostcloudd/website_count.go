@@ -6,16 +6,17 @@ package ghostcloudd
 import (
 	"log/slog"
 
-	gcv1beta1 "github.com/liftedinit/ghostcloud/x/ghostcloud/types"
+	queryv1beta1 "cosmossdk.io/api/cosmos/base/query/v1beta1"
 	"github.com/prometheus/client_golang/prometheus"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
 	"github.com/manifest-network/manifest-node-exporter/pkg/client"
 	"github.com/manifest-network/manifest-node-exporter/pkg/collectors"
+	"github.com/manifest-network/manifest-node-exporter/pkg/collectors/autodetect/ghostcloudd/internal/ghostcloudpb"
 )
 
-// WebsiteCountCollector collects the total number of deployed website from Ghostcloud.
+// WebsiteCountCollector collects the total number of deployed websites from Ghostcloud.
 type WebsiteCountCollector struct {
 	grpcClient       *client.GRPCClient
 	websiteCountDesc *prometheus.Desc // Website count
@@ -24,7 +25,7 @@ type WebsiteCountCollector struct {
 }
 
 // NewWebsiteCountCollector creates a new WebsiteCountCollector.
-// It requires a gRPC client connection to query the bank module.
+// It requires a gRPC client connection to query Ghostcloud.
 func NewWebsiteCountCollector(client *client.GRPCClient) *WebsiteCountCollector {
 	var initialError error
 	if client == nil {
@@ -66,23 +67,23 @@ func (c *WebsiteCountCollector) Collect(ch chan<- prometheus.Metric) {
 		return
 	}
 
-	gcQueryClient := gcv1beta1.NewQueryClient(c.grpcClient.Conn)
-	metaResp, metaErr := gcQueryClient.Metas(c.grpcClient.Ctx, &gcv1beta1.QueryMetasRequest{})
-	if metaErr != nil {
-		slog.Error("Failed to query via gRPC", "query", "metadata", "error", metaErr)
+	req := &ghostcloudpb.QueryMetasRequest{
+		Pagination: &queryv1beta1.PageRequest{Limit: 1, CountTotal: true},
 	}
-
-	// Report 'up' metric based on query success
-	upValue := 0.0
-	if metaErr == nil {
-		upValue = 1.0
+	metaResp := &ghostcloudpb.QueryMetasResponse{}
+	ctx, conn := c.grpcClient.Ctx, c.grpcClient.Conn
+	err := conn.Invoke(ctx, "/liftedinit.ghostcloud.v1.Query/Metas", req, metaResp)
+	if status.Code(err) == codes.Unimplemented {
+		// Older nodes expose the same wire format under the original service name.
+		err = conn.Invoke(ctx, "/ghostcloud.ghostcloud.Query/Metas", req, metaResp)
 	}
-	collectors.ReportUpMetric(ch, c.upDesc, upValue)
-
-	if metaResp == nil {
-		collectors.ReportInvalidMetric(ch, c.websiteCountDesc, status.Error(codes.Internal, "QueryMetas response is nil"))
+	if err != nil {
+		slog.Error("Failed to query via gRPC", "query", "metadata", "error", err)
+		collectors.ReportUpMetric(ch, c.upDesc, 0)
+		collectors.ReportInvalidMetric(ch, c.websiteCountDesc, err)
 		return
 	}
+	collectors.ReportUpMetric(ch, c.upDesc, 1)
 
 	if metaResp.Pagination == nil {
 		collectors.ReportInvalidMetric(ch, c.websiteCountDesc, status.Error(codes.Internal, "Pagination response is nil"))
