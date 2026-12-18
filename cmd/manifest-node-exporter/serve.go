@@ -86,33 +86,45 @@ var serveCmd = &cobra.Command{
 // At boot the process may be missing or have no gRPC listener yet. Retry only
 // that monitor in the background so other metrics stay available.
 func startMonitor(ctx context.Context, monitor autodetect.ProcessMonitor, register func([]prometheus.Collector)) {
+	if ctx.Err() != nil {
+		return
+	}
+
+	const initialDelay = 15 * time.Second
+	log := slog.With("monitor", monitor.Name())
 	try := func() bool {
 		info, err := monitor.Detect()
-		if err != nil {
-			slog.Warn("Process detection failed, will retry", "name", monitor.Name(), "error", err)
+		if ctx.Err() != nil {
 			return false
 		}
-		if info == nil || ctx.Err() != nil {
+		if err != nil {
+			log.Warn("Process detection failed", "error", err)
+			return false
+		}
+		if info == nil {
 			return false
 		}
 
 		found, err := monitor.CollectCollectors(ctx, info)
-		if err != nil {
-			slog.Warn("Collector setup failed, will retry", "name", monitor.Name(), "error", err)
+		if ctx.Err() != nil {
 			return false
 		}
-		if ctx.Err() == nil {
-			register(found)
+		if err != nil {
+			log.Warn("Collector setup failed", "error", err)
+			return false
 		}
+		log.Info("Monitor discovered, registering collectors", "pid", info.Pid, "count", len(found))
+		register(found)
 		return true
 	}
 
-	if try() {
+	if try() || ctx.Err() != nil {
 		return
 	}
+	log.Info("Monitor unavailable, retrying discovery in background", "first_retry_in", initialDelay.String())
 	go func() {
 		// A host may never run every supported daemon. Back off discovery on those hosts.
-		for delay := 15 * time.Second; ; delay = min(delay*2, 5*time.Minute) {
+		for delay := initialDelay; ; delay = min(delay*2, 5*time.Minute) {
 			select {
 			case <-ctx.Done():
 				return

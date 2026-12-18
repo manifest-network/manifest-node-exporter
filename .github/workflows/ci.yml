@@ -31,6 +31,9 @@ jobs:
       - name: Download modules
         run: go mod download
 
+      - name: Test node exporter
+        run: go test -race -tags manifest,manifest_node_exporter ./...
+
       - name: GoReleaser snapshot (build-only)
         uses: goreleaser/goreleaser-action@v6
         with:

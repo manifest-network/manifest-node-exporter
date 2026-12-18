@@ -13,8 +13,9 @@ import (
 )
 
 type bootingNode struct {
-	attempts   int
-	readyAfter int
+	attempts      int
+	readyAfter    int
+	setupFailures int
 }
 
 func (*bootingNode) Name() string { return "manifestd" }
@@ -30,7 +31,11 @@ func (n *bootingNode) Detect() (*autodetect.ProcessInfo, error) {
 	return &autodetect.ProcessInfo{Port: 9090}, nil
 }
 
-func (*bootingNode) CollectCollectors(context.Context, *autodetect.ProcessInfo) ([]prometheus.Collector, error) {
+func (n *bootingNode) CollectCollectors(context.Context, *autodetect.ProcessInfo) ([]prometheus.Collector, error) {
+	if n.setupFailures > 0 {
+		n.setupFailures--
+		return nil, errors.New("gRPC client unavailable")
+	}
 	return []prometheus.Collector{prometheus.NewGauge(prometheus.GaugeOpts{Name: "test_supply"})}, nil
 }
 
@@ -79,6 +84,62 @@ func TestMonitorShutdownCancelsDiscovery(t *testing.T) {
 		synctest.Wait()
 		if node.attempts != 1 {
 			t.Errorf("detection continued after cancellation: %d attempts", node.attempts)
+		}
+	})
+}
+
+func TestMonitorAlreadyCanceled(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	node := &bootingNode{}
+	startMonitor(ctx, node, func([]prometheus.Collector) { t.Error("registered after shutdown") })
+	if node.attempts != 0 {
+		t.Errorf("got %d discovery attempts after cancellation", node.attempts)
+	}
+}
+
+func TestMonitorRetriesCollectorSetup(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		node := &bootingNode{setupFailures: 1}
+		var registrations int
+		started := time.Now()
+		startMonitor(ctx, node, func(cs []prometheus.Collector) {
+			if elapsed := time.Since(started); elapsed != 15*time.Second {
+				t.Errorf("collectors registered after %v, want 15s", elapsed)
+			}
+			registrations += len(cs)
+		})
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if registrations != 1 || node.attempts != 2 {
+			t.Fatalf("got %d registrations in %d attempts, want one in two", registrations, node.attempts)
+		}
+	})
+}
+
+func TestMonitorRetryDelayCapsAtFiveMinutes(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		// The final two waits must both hit the cap.
+		delays := []time.Duration{
+			15 * time.Second, 30 * time.Second, time.Minute, 2 * time.Minute,
+			4 * time.Minute, 5 * time.Minute, 5 * time.Minute,
+		}
+		node := &bootingNode{readyAfter: len(delays)}
+		started := time.Now()
+		var registeredAfter time.Duration
+		startMonitor(ctx, node, func([]prometheus.Collector) { registeredAfter = time.Since(started) })
+		var want time.Duration
+		for _, delay := range delays {
+			want += delay
+		}
+		time.Sleep(want)
+		synctest.Wait()
+		if registeredAfter != want || node.attempts != len(delays)+1 {
+			t.Errorf("registered after %v in %d attempts, want %v in %d", registeredAfter, node.attempts, want, len(delays)+1)
 		}
 	})
 }
